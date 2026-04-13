@@ -1,0 +1,2810 @@
+import { useState, useEffect, useRef } from "react";
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+
+/* ─────────────────────────────────────────────────────────────────────────────
+AESTHETIC DIRECTION:
+Warm journal / cottagecore luxury. Parchment & cream tones, dusty rose accents,
+sage green touches. Playfair Display headings. Feels like a beautiful paper
+planner brought to life — the kind you'd see pinned on Pinterest.
+───────────────────────────────────────────────────────────────────────────── */
+
+const STORAGE_KEY = "bloom-habits-v1";
+const TODO_KEY = "bloom-todos-v1";
+
+// ── Palette ──────────────────────────────────────────────────────────────────
+const C = {
+  bg: "#f5f0e8",
+  bgDeep: "#ede6d8",
+  bgCard: "#faf7f2",
+  bgCardAlt: "#f7f2ea",
+  border: "#e0d5c5",
+  borderSoft: "#ede8de",
+  ink: "#2c2416",
+  inkMid: "#6b5d4f",
+  inkSoft: "#a8997f",
+  inkFaint: "#c9bbaa",
+  rose: "#c8867a",
+  roseSoft: "#e8bdb8",
+  roseBg: "#f9f0ef",
+  sage: "#7a9e8a",
+  sageSoft: "#b8d4c4",
+  sageBg: "#f0f7f3",
+  gold: "#c4983a",
+  goldSoft: "#e8d5a0",
+  goldBg: "#fdf8ec",
+  lavender: "#9a8cb8",
+  lavBg: "#f5f2fa",
+};
+
+const FREQ_COLORS = {
+  daily: C.sage,
+  weekly: C.gold,
+  monthly: C.rose,
+};
+const FREQ_BG = {
+  daily: C.sageBg,
+  weekly: C.goldBg,
+  monthly: C.roseBg,
+};
+const FREQ_BORDER = {
+  daily: C.sageSoft,
+  weekly: C.goldSoft,
+  monthly: C.roseSoft,
+};
+const FREQ_LABELS = {
+  daily: "Quotidien",
+  weekly: "Hebdomadaire",
+  monthly: "Mensuel",
+};
+
+const PRIO_COLORS = { high: C.rose, medium: C.gold, low: C.sage };
+const PRIO_LABELS = { high: "Haute", medium: "Moyenne", low: "Basse" };
+
+const EMOJI_GROUPS = {
+  "Corps & Santé": [
+    "🏃",
+    "🏋️",
+    "🧘",
+    "💪",
+    "🤸",
+    "🚴",
+    "🏊",
+    "🥗",
+    "💧",
+    "😴",
+    "🫀",
+    "🧠",
+    "🦷",
+    "🩺",
+    "💊",
+    "🩹",
+    "🌡️",
+    "🧬",
+  ],
+  "Esprit & Créa": [
+    "📚",
+    "✍️",
+    "🎨",
+    "🎵",
+    "🎸",
+    "🎹",
+    "📷",
+    "🖌️",
+    "✏️",
+    "📖",
+    "🧩",
+    "♟️",
+    "🎭",
+    "🪡",
+    "🔬",
+    "🌌",
+    "💡",
+    "🎙️",
+  ],
+  "Bien-être": [
+    "🌿",
+    "🌞",
+    "🌙",
+    "☕",
+    "🛁",
+    "🧴",
+    "🕯️",
+    "🌸",
+    "🍵",
+    "🫧",
+    "🌊",
+    "🌬️",
+    "🪷",
+    "🍀",
+    "⛅",
+    "🌈",
+    "🦋",
+    "🌺",
+  ],
+  Productivité: [
+    "🎯",
+    "📅",
+    "✅",
+    "📝",
+    "💼",
+    "🗂️",
+    "⏱️",
+    "🔋",
+    "🚀",
+    "📊",
+    "💻",
+    "📱",
+    "🔑",
+    "🏆",
+    "⭐",
+    "🌟",
+    "🎖️",
+    "🔥",
+  ],
+  "Social & Vie": [
+    "👨‍👩‍👧",
+    "🤝",
+    "💌",
+    "📞",
+    "🎁",
+    "🙏",
+    "😊",
+    "🫂",
+    "🐾",
+    "🌍",
+    "🏡",
+    "🚗",
+    "✈️",
+    "🎲",
+    "🎉",
+    "🍎",
+    "🥑",
+    "🧁",
+  ],
+};
+
+const CHART_PALETTE = [
+  C.sage,
+  C.rose,
+  C.gold,
+  C.lavender,
+  "#b8956a",
+  "#82b0a8",
+  "#d4968a",
+  "#a0b87a",
+];
+
+// ── Helpers ───────────────────────────────────────��───────────────────────────
+function getDayKey(d = new Date()) {
+  return d.toISOString().split("T")[0];
+}
+
+function getWeekKey(d = new Date()) {
+  const x = new Date(d);
+  const day = x.getDay() === 0 ? 7 : x.getDay();
+  x.setDate(x.getDate() - day + 1);
+  return "w-" + x.toISOString().split("T")[0];
+}
+
+function getMonthKey(d = new Date()) {
+  return (
+    "m-" +
+    d.getFullYear() +
+    "-" +
+    String(d.getMonth() + 1).padStart(2, "0")
+  );
+}
+
+function getPK(freq, d = new Date()) {
+  if (freq === "daily") return getDayKey(d);
+  if (freq === "weekly") return getWeekKey(d);
+  if (freq === "monthly") return getMonthKey(d);
+}
+
+function getLast(n, unit) {
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date();
+    if (unit === "day") d.setDate(d.getDate() - (n - 1 - i));
+    if (unit === "week") d.setDate(d.getDate() - (n - 1 - i) * 7);
+    if (unit === "month") d.setMonth(d.getMonth() - (n - 1 - i));
+    return d;
+  });
+}
+
+function getStreak(c, freq) {
+  let s = 0;
+  for (let i = 0; i < 365; i++) {
+    const d = new Date();
+    if (freq === "daily") d.setDate(d.getDate() - i);
+    if (freq === "weekly") d.setDate(d.getDate() - i * 7);
+    if (freq === "monthly") d.setMonth(d.getMonth() - i);
+    if (c[getPK(freq, d)]) s++;
+    else break;
+  }
+  return s;
+}
+
+function getRate(c, freq, n) {
+  const unit =
+    freq === "daily" ? "day" : freq === "weekly" ? "week" : "month";
+  return Math.round(
+    (getLast(n, unit).filter((d) => c[getPK(freq, d)]).length / n) * 100
+  );
+}
+
+function buildCumulData(habits) {
+  const days = getLast(30, "day");
+  const acc = {};
+  habits.forEach((h) => {
+    acc[h.id] = 0;
+  });
+  return days.map((d) => {
+    const label = d.toLocaleDateString("fr-FR", {
+      day: "2-digit",
+      month: "2-digit",
+    });
+    const entry = { label };
+    habits.forEach((h) => {
+      if (h.completions[getPK(h.freq, d)]) acc[h.id]++;
+      entry[h.id] = acc[h.id];
+    });
+    return entry;
+  });
+}
+
+function buildDailyData(habits) {
+  const days = getLast(30, "day");
+  return days.map((d) => {
+    const label = d.toLocaleDateString("fr-FR", {
+      day: "2-digit",
+      month: "2-digit",
+    });
+    const entry = { label };
+    habits.forEach((h) => {
+      entry[h.id] = h.completions[getPK(h.freq, d)] ? 1 : 0;
+    });
+    return entry;
+  });
+}
+
+// ── Shared styles ─────────────────────────────────────────────────────────────
+const card = {
+  background: C.bgCard,
+  border: `1px solid ${C.border}`,
+  borderRadius: "20px",
+  padding: "22px",
+};
+
+const inputStyle = {
+  width: "100%",
+  padding: "10px 14px",
+  background: C.bgDeep,
+  border: `1px solid ${C.border}`,
+  borderRadius: "12px",
+  color: C.ink,
+  fontSize: "14px",
+  outline: "none",
+  fontFamily: "'Lora', Georgia, serif",
+  boxSizing: "border-box",
+  transition: "border-color 0.2s",
+};
+
+const btnPrimary = (color = C.rose) => ({
+  padding: "10px 20px",
+  background: color,
+  border: "none",
+  borderRadius: "12px",
+  color: "#fff",
+  fontSize: "13px",
+  fontWeight: "600",
+  cursor: "pointer",
+  fontFamily: "'Lora', Georgia, serif",
+  letterSpacing: "0.3px",
+  transition: "opacity 0.2s",
+});
+
+const btnGhost = {
+  padding: "10px 16px",
+  background: "transparent",
+  border: `1px solid ${C.border}`,
+  borderRadius: "12px",
+  color: C.inkMid,
+  fontSize: "13px",
+  cursor: "pointer",
+  fontFamily: "'Lora', Georgia, serif",
+  transition: "all 0.2s",
+};
+
+// ── Font import via style tag ─────────────────────────────────────────────────
+const FontLoader = () => (
+  <style>{`
+    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;1,400&family=Lora:ital,wght@0,400;0,500;1,400&display=swap');
+    * { box-sizing: border-box; }
+    body { margin:0; background:${C.bg}; }
+    ::-webkit-scrollbar { width:6px; height:6px; }
+    ::-webkit-scrollbar-track { background:${C.bgDeep}; }
+    ::-webkit-scrollbar-thumb { background:${C.border}; border-radius:3px; }
+    @keyframes fadeUp { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+    @keyframes popIn { from{opacity:0;transform:scale(0.95)} to{opacity:1;transform:scale(1)} }
+    .fade-up { animation: fadeUp 0.4s ease both; }
+    .pop-in  { animation: popIn  0.25s ease both; }
+    .grain::after {
+      content:''; position:fixed; inset:0; pointer-events:none; z-index:999;
+      background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+      opacity:0.35;
+    }
+  `}</style>
+);
+
+// ── Badge ─────────────────────────────────────────────────────────────────────
+function Badge({ freq, small }) {
+  return (
+    <span
+      style={{
+        fontSize: small ? "8px" : "9px",
+        letterSpacing: "1.5px",
+        textTransform: "uppercase",
+        padding: small ? "2px 6px" : "3px 8px",
+        borderRadius: "20px",
+        background: FREQ_BG[freq],
+        color: FREQ_COLORS[freq],
+        border: `1px solid ${FREQ_BORDER[freq]}`,
+        fontFamily: "'Lora',serif",
+        fontStyle: "italic",
+      }}
+    >
+      {FREQ_LABELS[freq]}
+    </span>
+  );
+}
+
+// ── Mini calendar strip ───────────────────────────────────────────────────────
+function MiniGrid({ habit }) {
+  const { freq, completions } = habit;
+  const n = freq === "daily" ? 7 : freq === "weekly" ? 6 : 4;
+  const unit = freq === "daily" ? "day" : freq === "weekly" ? "week" : "month";
+  const dates = getLast(n, unit);
+  const DN = ["D", "L", "M", "M", "J", "V", "S"];
+
+  return (
+    <div style={{ display: "flex", gap: "5px", marginTop: "12px" }}>
+      {dates.map((d, i) => {
+        const key = getPK(freq, d);
+        const done = completions[key];
+        const isCur = key === getPK(freq);
+        const lbl =
+          freq === "daily"
+            ? DN[d.getDay()]
+            : freq === "weekly"
+            ? `S${i + 1}`
+            : d.toLocaleDateString("fr-FR", { month: "short" });
+
+        return (
+          <div key={i} style={{ flex: 1, textAlign: "center" }}>
+            <div
+              style={{
+                fontSize: "8px",
+                color: isCur ? FREQ_COLORS[freq] : C.inkFaint,
+                marginBottom: "4px",
+                fontFamily: "'Lora',serif",
+              }}
+            >
+              {lbl}
+            </div>
+            <div
+              style={{
+                height: "22px",
+                borderRadius: "7px",
+                background: done ? FREQ_COLORS[freq] : C.bgDeep,
+                border: `1.5px solid ${isCur ? FREQ_COLORS[freq] : C.borderSoft}`,
+                boxShadow: done ? `0 2px 8px ${FREQ_COLORS[freq]}44` : "none",
+                transition: "all 0.25s",
+              }}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Stat card ─────────────────────────────────────────────────────────────────
+function StatCard({ label, value, sub, color, icon }) {
+  return (
+    <div
+      style={{
+        ...card,
+        flex: 1,
+        minWidth: "110px",
+        position: "relative",
+        overflow: "hidden",
+      }}
+    >
+      <div
+        style={{
+          position: "absolute",
+          top: -10,
+          right: -8,
+          fontSize: "40px",
+          opacity: 0.07,
+          userSelect: "none",
+        }}
+      >
+        {icon}
+      </div>
+      <div
+        style={{
+          fontSize: "28px",
+          fontWeight: "500",
+          color: color || C.ink,
+          fontFamily: "'Playfair Display',serif",
+          lineHeight: 1,
+        }}
+      >
+        {value}
+      </div>
+      <div
+        style={{
+          fontSize: "10px",
+          color: C.inkSoft,
+          marginTop: "5px",
+          letterSpacing: "1.5px",
+          textTransform: "uppercase",
+          fontFamily: "'Lora',serif",
+        }}
+      >
+        {label}
+      </div>
+      {sub && (
+        <div
+          style={{
+            fontSize: "11px",
+            color: C.inkFaint,
+            marginTop: "2px",
+            fontStyle: "italic",
+          }}
+        >
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Progress bar ──────────────────────────────────────────────────────────────
+function ProgBar({ label, value, color }) {
+  return (
+    <div style={{ marginBottom: "14px" }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          marginBottom: "6px",
+          alignItems: "center",
+        }}
+      >
+        <span
+          style={{
+            fontSize: "13px",
+            color: C.inkMid,
+            fontFamily: "'Lora',serif",
+          }}
+        >
+          {label}
+        </span>
+        <span
+          style={{
+            fontSize: "12px",
+            color: color,
+            fontFamily: "'Lora',serif",
+            fontStyle: "italic",
+          }}
+        >
+          {value}%
+        </span>
+      </div>
+      <div
+        style={{
+          height: "6px",
+          background: C.bgDeep,
+          borderRadius: "3px",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            height: "100%",
+            width: `${value}%`,
+            background: `linear-gradient(90deg,${color}99,${color})`,
+            borderRadius: "3px",
+            transition: "width 0.7s ease",
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ── Heatmap row ───────────────────────────────────────────────────────────────
+function HeatRow({ habit }) {
+  const days = getLast(28, "day");
+
+  return (
+    <div style={{ marginBottom: "16px" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          marginBottom: "6px",
+        }}
+      >
+        <span style={{ fontSize: "14px" }}>{habit.emoji}</span>
+        <span
+          style={{
+            fontSize: "13px",
+            color: C.inkMid,
+            fontFamily: "'Lora',serif",
+          }}
+        >
+          {habit.name}
+        </span>
+        <Badge freq={habit.freq} small />
+      </div>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(28,1fr)",
+          gap: "3px",
+        }}
+      >
+        {days.map((d, i) => {
+          const done = habit.completions[getPK(habit.freq, d)];
+          return (
+            <div
+              key={i}
+              title={d.toLocaleDateString("fr-FR")}
+              style={{
+                height: "14px",
+                borderRadius: "3px",
+                background: done ? FREQ_COLORS[habit.freq] : C.bgDeep,
+                border: `1px solid ${
+                  done ? FREQ_BORDER[habit.freq] : C.borderSoft
+                }`,
+                transition: "all 0.2s",
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Custom chart tooltip ──────────────────────────────────────────────────────
+function ChartTip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+
+  return (
+    <div
+      style={{
+        background: C.bgCard,
+        border: `1px solid ${C.border}`,
+        borderRadius: "12px",
+        padding: "10px 14px",
+        boxShadow: "0 4px 20px #0002",
+      }}
+    >
+      <div
+        style={{
+          color: C.inkSoft,
+          fontFamily: "'Lora',serif",
+          fontSize: "11px",
+          marginBottom: "6px",
+          fontStyle: "italic",
+        }}
+      >
+        {label}
+      </div>
+      {payload.map((p) => (
+        <div
+          key={p.dataKey}
+          style={{
+            display: "flex",
+            gap: "8px",
+            alignItems: "center",
+            marginBottom: "3px",
+          }}
+        >
+          <div
+            style={{
+              width: "8px",
+              height: "8px",
+              borderRadius: "50%",
+              background: p.color,
+              flexShrink: 0,
+            }}
+          />
+          <span
+            style={{
+              color: C.inkMid,
+              fontSize: "12px",
+              fontFamily: "'Lora',serif",
+            }}
+          >
+            {p.name}
+          </span>
+          <span
+            style={{
+              color: p.color,
+              fontFamily: "'Lora',serif",
+              marginLeft: "auto",
+              paddingLeft: "12px",
+              fontStyle: "italic",
+            }}
+          >
+            {p.value}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Emoji picker modal ────────────────────────────────────────────────────────
+function EmojiPicker({ selected, freq, onChange }) {
+  const [tab, setTab] = useState(Object.keys(EMOJI_GROUPS)[0]);
+
+  return (
+    <div style={{ marginBottom: "16px" }}>
+      <div
+        style={{
+          display: "flex",
+          gap: "3px",
+          marginBottom: "8px",
+          overflowX: "auto",
+          paddingBottom: "3px",
+        }}
+      >
+        {Object.keys(EMOJI_GROUPS).map((g) => (
+          <button
+            key={g}
+            onClick={() => setTab(g)}
+            style={{
+              padding: "4px 10px",
+              borderRadius: "20px",
+              border: `1px solid ${tab === g ? FREQ_COLORS[freq] : C.border}`,
+              background: tab === g ? FREQ_BG[freq] : "transparent",
+              color: tab === g ? FREQ_COLORS[freq] : C.inkSoft,
+              fontSize: "10px",
+              fontFamily: "'Lora',serif",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              transition: "all 0.2s",
+            }}
+          >
+            {g}
+          </button>
+        ))}
+      </div>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(9,1fr)",
+          gap: "4px",
+          background: C.bgDeep,
+          borderRadius: "12px",
+          padding: "10px",
+          border: `1px solid ${C.borderSoft}`,
+        }}
+      >
+        {EMOJI_GROUPS[tab].map((e) => (
+          <button
+            key={e}
+            onClick={() => onChange(e)}
+            style={{
+              fontSize: "18px",
+              padding: "5px",
+              borderRadius: "8px",
+              border: "none",
+              cursor: "pointer",
+              background: selected === e ? FREQ_BG[freq] : "transparent",
+              outline:
+                selected === e ? `2px solid ${FREQ_COLORS[freq]}` : "none",
+              transition: "all 0.15s",
+            }}
+          >
+            {e}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Edit / Add habit modal ────────────────────────────────────────────────────
+function HabitModal({ habit, onSave, onClose }) {
+  const [name, setName] = useState(habit?.name || "");
+  const [emoji, setEmoji] = useState(habit?.emoji || "🌿");
+  const [freq, setFreq] = useState(habit?.freq || "daily");
+  const ref = useRef();
+  const isEdit = !!habit?.id;
+
+  useEffect(() => {
+    const h = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) onClose();
+    };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, []);
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "#2c241688",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        zIndex: 1000,
+        padding: "20px",
+        backdropFilter: "blur(6px)",
+      }}
+    >
+      <div
+        ref={ref}
+        className="pop-in"
+        style={{
+          background: C.bgCard,
+          border: `1px solid ${C.border}`,
+          borderRadius: "24px",
+          padding: "28px",
+          width: "100%",
+          maxWidth: "480px",
+          maxHeight: "90vh",
+          overflowY: "auto",
+          boxShadow: "0 20px 60px #0003",
+        }}
+      >
+        {/* Header */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "22px",
+          }}
+        >
+          <h3
+            style={{
+              margin: 0,
+              fontFamily: "'Playfair Display',serif",
+              fontWeight: "500",
+              fontSize: "20px",
+              color: C.ink,
+              fontStyle: "italic",
+            }}
+          >
+            {isEdit ? "Modifier l'habitude" : "Nouvelle habitude"}
+          </h3>
+          <button
+            onClick={onClose}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: C.inkSoft,
+              fontSize: "22px",
+              cursor: "pointer",
+              lineHeight: 1,
+              padding: "2px 6px",
+            }}
+          >
+            ×
+          </button>
+        </div>
+
+        {/* Freq selector */}
+        <div style={{ display: "flex", gap: "6px", marginBottom: "20px" }}>
+          {["daily", "weekly", "monthly"].map((f) => (
+            <button
+              key={f}
+              onClick={() => setFreq(f)}
+              style={{
+                flex: 1,
+                padding: "8px",
+                borderRadius: "12px",
+                cursor: "pointer",
+                border: `1.5px solid ${
+                  freq === f ? FREQ_COLORS[f] : C.border
+                }`,
+                background: freq === f ? FREQ_BG[f] : "transparent",
+                color: freq === f ? FREQ_COLORS[f] : C.inkSoft,
+                fontSize: "11px",
+                fontFamily: "'Lora',serif",
+                fontStyle: "italic",
+                transition: "all 0.2s",
+              }}
+            >
+              {FREQ_LABELS[f]}
+            </button>
+          ))}
+        </div>
+
+        {/* Emoji preview + picker */}
+        <div
+          style={{
+            textAlign: "center",
+            fontSize: "44px",
+            marginBottom: "14px",
+            lineHeight: 1,
+          }}
+        >
+          {emoji}
+        </div>
+        <EmojiPicker selected={emoji} freq={freq} onChange={setEmoji} />
+
+        {/* Name */}
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) =>
+            e.key === "Enter" &&
+            name.trim() &&
+            onSave({ ...habit, name: name.trim(), emoji, freq })
+          }
+          placeholder="Nom de l'habitude…"
+          style={{ ...inputStyle, marginBottom: "16px" }}
+          onFocus={(e) =>
+            (e.target.style.borderColor = FREQ_COLORS[freq])
+          }
+          onBlur={(e) => (e.target.style.borderColor = C.border)}
+        />
+
+        <div style={{ display: "flex", gap: "8px" }}>
+          <button
+            onClick={() =>
+              name.trim() &&
+              onSave({ ...habit, name: name.trim(), emoji, freq })
+            }
+            style={{ ...btnPrimary(FREQ_COLORS[freq]), flex: 1 }}
+          >
+            {isEdit ? "Enregistrer" : "Ajouter"}
+          </button>
+          <button onClick={onClose} style={btnGhost}>
+            Annuler
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Todo section ──────────────────────────────────────────────────────────────
+function TodoSection({ lists, onSave }) {
+  const [active, setActive] = useState(null);
+  const [newListName, setNewListName] = useState("");
+  const [showNewList, setShowNewList] = useState(false);
+  const [newText, setNewText] = useState("");
+  const [newPrio, setNewPrio] = useState("medium");
+  const [editId, setEditId] = useState(null);
+  const [editText, setEditText] = useState("");
+  const [filter, setFilter] = useState("all");
+
+  const cur = lists.find((l) => l.id === active) || lists[0] || null;
+
+  function addList() {
+    if (!newListName.trim()) return;
+    const nl = { id: Date.now(), name: newListName.trim(), tasks: [] };
+    const u = [...lists, nl];
+    onSave(u);
+    setActive(nl.id);
+    setNewListName("");
+    setShowNewList(false);
+  }
+
+  function delList(id) {
+    const u = lists.filter((l) => l.id !== id);
+    onSave(u);
+    if (active === id) setActive(u[0]?.id || null);
+  }
+
+  function addTask() {
+    if (!newText.trim() || !cur) return;
+    const t = {
+      id: Date.now(),
+      text: newText.trim(),
+      done: false,
+      prio: newPrio,
+      at: getDayKey(),
+    };
+    onSave(
+      lists.map((l) =>
+        l.id === cur.id
+          ? { ...l, tasks: [...l.tasks, t] }
+          : l
+      )
+    );
+    setNewText("");
+  }
+
+  function toggleTask(tid) {
+    onSave(
+      lists.map((l) =>
+        l.id === cur.id
+          ? {
+              ...l,
+              tasks: l.tasks.map((t) =>
+                t.id === tid ? { ...t, done: !t.done } : t
+              ),
+            }
+          : l
+      )
+    );
+  }
+
+  function delTask(tid) {
+    onSave(
+      lists.map((l) =>
+        l.id === cur.id
+          ? { ...l, tasks: l.tasks.filter((t) => t.id !== tid) }
+          : l
+      )
+    );
+  }
+
+  function saveEdit(tid) {
+    if (!editText.trim()) return;
+    onSave(
+      lists.map((l) =>
+        l.id === cur.id
+          ? {
+              ...l,
+              tasks: l.tasks.map((t) =>
+                t.id === tid ? { ...t, text: editText.trim() } : t
+              ),
+            }
+          : l
+      )
+    );
+    setEditId(null);
+    setEditText("");
+  }
+
+  function clearDone() {
+    onSave(
+      lists.map((l) =>
+        l.id === cur.id
+          ? { ...l, tasks: l.tasks.filter((t) => !t.done) }
+          : l
+      )
+    );
+  }
+
+  const tasks = cur?.tasks || [];
+  const shown =
+    filter === "all"
+      ? tasks
+      : filter === "active"
+      ? tasks.filter((t) => !t.done)
+      : tasks.filter((t) => t.done);
+  const done = tasks.filter((t) => t.done).length;
+  const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+
+  return (
+    <div style={{ marginTop: "44px" }}>
+      {/* Section divider */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "16px",
+          marginBottom: "20px",
+        }}
+      >
+        <div
+          style={{
+            flex: 1,
+            height: "1px",
+            background: `linear-gradient(90deg,transparent,${C.border})`,
+          }}
+        />
+        <span
+          style={{
+            fontFamily: "'Playfair Display',serif",
+            fontStyle: "italic",
+            fontSize: "16px",
+            color: C.inkSoft,
+            letterSpacing: "0.5px",
+          }}
+        >
+          To-do lists
+        </span>
+        <div
+          style={{
+            flex: 1,
+            height: "1px",
+            background: `linear-gradient(90deg,${C.border},transparent)`,
+          }}
+        />
+      </div>
+
+      {/* List tabs */}
+      <div
+        style={{
+          display: "flex",
+          gap: "6px",
+          marginBottom: "14px",
+          flexWrap: "wrap",
+          alignItems: "center",
+        }}
+      >
+        {lists.map((l) => (
+          <div key={l.id} style={{ display: "flex", alignItems: "center" }}>
+            <button
+              onClick={() => setActive(l.id)}
+              style={{
+                padding: "6px 14px",
+                borderRadius:
+                  cur?.id === l.id ? "20px 0 0 20px" : "20px",
+                cursor: "pointer",
+                fontSize: "12px",
+                fontFamily: "'Lora',serif",
+                fontStyle: "italic",
+                background: cur?.id === l.id ? C.bgCardAlt : "transparent",
+                color: cur?.id === l.id ? C.ink : C.inkSoft,
+                border: `1px solid ${
+                  cur?.id === l.id ? C.border : C.borderSoft
+                }`,
+                borderRight: cur?.id === l.id ? "none" : undefined,
+                transition: "all 0.2s",
+              }}
+            >
+              {l.name}
+            </button>
+            {cur?.id === l.id && (
+              <button
+                onClick={() => delList(l.id)}
+                style={{
+                  padding: "6px 9px",
+                  borderRadius: "0 20px 20px 0",
+                  background: C.bgCardAlt,
+                  border: `1px solid ${C.border}`,
+                  borderLeft: "none",
+                  color: C.inkFaint,
+                  cursor: "pointer",
+                  fontSize: "14px",
+                  lineHeight: 1,
+                  transition: "color 0.2s",
+                }}
+                onMouseEnter={(e) => (e.target.style.color = C.rose)}
+                onMouseLeave={(e) =>
+                  (e.target.style.color = C.inkFaint)
+                }
+              >
+                ×
+              </button>
+            )}
+          </div>
+        ))}
+        {!showNewList ? (
+          <button
+            onClick={() => setShowNewList(true)}
+            style={{
+              padding: "6px 12px",
+              borderRadius: "20px",
+              cursor: "pointer",
+              background: "transparent",
+              border: `1px dashed ${C.border}`,
+              color: C.inkFaint,
+              fontSize: "12px",
+              fontFamily: "'Lora',serif",
+              fontStyle: "italic",
+              transition: "all 0.2s",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.borderColor = C.rose;
+              e.currentTarget.style.color = C.rose;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.borderColor = C.border;
+              e.currentTarget.style.color = C.inkFaint;
+            }}
+          >
+            + Liste
+          </button>
+        ) : (
+          <div style={{ display: "flex", gap: "5px", alignItems: "center" }}>
+            <input
+              autoFocus
+              value={newListName}
+              onChange={(e) => setNewListName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addList();
+                if (e.key === "Escape") {
+                  setShowNewList(false);
+                  setNewListName("");
+                }
+              }}
+              placeholder="Nom…"
+              style={{
+                padding: "6px 12px",
+                background: C.bgDeep,
+                border: `1px solid ${C.rose}`,
+                borderRadius: "20px",
+                color: C.ink,
+                fontSize: "12px",
+                outline: "none",
+                fontFamily: "'Lora',serif",
+                width: "120px",
+              }}
+            />
+            <button
+              onClick={addList}
+              style={{
+                ...btnPrimary(C.rose),
+                padding: "6px 12px",
+                fontSize: "12px",
+              }}
+            >
+              OK
+            </button>
+            <button
+              onClick={() => {
+                setShowNewList(false);
+                setNewListName("");
+              }}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: C.inkSoft,
+                cursor: "pointer",
+                fontSize: "16px",
+              }}
+            >
+              ×
+            </button>
+          </div>
+        )}
+      </div>
+
+      {cur ? (
+        <div style={{ ...card, boxShadow: "0 4px 24px #0000000a" }}>
+          {/* List header */}
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: "14px",
+              flexWrap: "wrap",
+              gap: "8px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "baseline", gap: "10px" }}>
+              <h3
+                style={{
+                  margin: 0,
+                  fontFamily: "'Playfair Display',serif",
+                  fontWeight: "500",
+                  fontSize: "17px",
+                  color: C.ink,
+                  fontStyle: "italic",
+                }}
+              >
+                {cur.name}
+              </h3>
+              <span
+                style={{
+                  fontSize: "11px",
+                  color: C.inkFaint,
+                  fontFamily: "'Lora',serif",
+                }}
+              >
+                {done}/{tasks.length} faites
+              </span>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                gap: "5px",
+                alignItems: "center",
+                flexWrap: "wrap",
+              }}
+            >
+              {done > 0 && (
+                <button
+                  onClick={clearDone}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "20px",
+                    border: `1px solid ${C.border}`,
+                    background: "transparent",
+                    color: C.inkSoft,
+                    fontSize: "10px",
+                    cursor: "pointer",
+                    fontFamily: "'Lora',serif",
+                    fontStyle: "italic",
+                    transition: "all 0.2s",
+                  }}
+                  onMouseEnter={(e) =>
+                    (e.currentTarget.style.borderColor = C.rose)
+                  }
+                  onMouseLeave={(e) =>
+                    (e.currentTarget.style.borderColor = C.border)
+                  }
+                >
+                  Effacer faites
+                </button>
+              )}
+              {["all", "active", "done"].map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setFilter(f)}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "20px",
+                    cursor: "pointer",
+                    background: filter === f ? C.bgDeep : "transparent",
+                    color: filter === f ? C.ink : C.inkFaint,
+                    border: `1px solid ${
+                      filter === f ? C.border : "transparent"
+                    }`,
+                    fontSize: "10px",
+                    fontFamily: "'Lora',serif",
+                    fontStyle: "italic",
+                    transition: "all 0.2s",
+                  }}
+                >
+                  {f === "all"
+                    ? "Tout"
+                    : f === "active"
+                    ? "En cours"
+                    : "Faites"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Progress */}
+          {tasks.length > 0 && (
+            <div style={{ marginBottom: "16px" }}>
+              <div
+                style={{
+                  height: "4px",
+                  background: C.bgDeep,
+                  borderRadius: "2px",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    height: "100%",
+                    width: `${pct}%`,
+                    background: `linear-gradient(90deg,${C.roseSoft},${C.rose})`,
+                    borderRadius: "2px",
+                    transition: "width 0.6s ease",
+                  }}
+                />
+              </div>
+              <div
+                style={{
+                  fontSize: "10px",
+                  color: C.inkFaint,
+                  marginTop: "4px",
+                  textAlign: "right",
+                  fontStyle: "italic",
+                  fontFamily: "'Lora',serif",
+                }}
+              >
+                {pct}% accompli
+              </div>
+            </div>
+          )}
+
+          {/* Tasks */}
+          <div style={{ marginBottom: "14px" }}>
+            {shown.length === 0 && (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "28px 0",
+                  color: C.inkFaint,
+                  fontSize: "13px",
+                  fontStyle: "italic",
+                  fontFamily: "'Lora',serif",
+                }}
+              >
+                {filter === "done"
+                  ? "Aucune tâche terminée ✦"
+                  : filter === "active"
+                  ? "Tout est accompli 🌸"
+                  : "Aucune tâche pour le moment"}
+              </div>
+            )}
+            {shown.map((task, i) => (
+              <div
+                key={task.id}
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "10px",
+                  padding: "10px 0",
+                  borderBottom: `1px solid ${C.borderSoft}`,
+                  transition: "opacity 0.2s",
+                  opacity: task.done ? 0.55 : 1,
+                  animation: `fadeUp 0.3s ease ${i * 0.04}s both`,
+                }}
+              >
+                {/* Checkbox */}
+                <button
+                  onClick={() => toggleTask(task.id)}
+                  style={{
+                    width: "20px",
+                    height: "20px",
+                    borderRadius: "6px",
+                    flexShrink: 0,
+                    marginTop: "1px",
+                    border: `1.5px solid ${
+                      task.done ? PRIO_COLORS[task.prio] : C.border
+                    }`,
+                    background: task.done
+                      ? PRIO_COLORS[task.prio] + "22"
+                      : "transparent",
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: task.done ? PRIO_COLORS[task.prio] : "transparent",
+                    fontSize: "12px",
+                    transition: "all 0.2s",
+                  }}
+                >
+                  ✓
+                </button>
+
+                {/* Priority dot */}
+                <div
+                  style={{
+                    width: "6px",
+                    height: "6px",
+                    borderRadius: "50%",
+                    background: PRIO_COLORS[task.prio],
+                    flexShrink: 0,
+                    marginTop: "7px",
+                  }}
+                />
+
+                {/* Text */}
+                {editId === task.id ? (
+                  <div style={{ flex: 1, display: "flex", gap: "6px" }}>
+                    <input
+                      autoFocus
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") saveEdit(task.id);
+                        if (e.key === "Escape") {
+                          setEditId(null);
+                          setEditText("");
+                        }
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: "4px 10px",
+                        background: C.bgDeep,
+                        border: `1px solid ${C.rose}`,
+                        borderRadius: "8px",
+                        color: C.ink,
+                        fontSize: "13px",
+                        outline: "none",
+                        fontFamily: "'Lora',serif",
+                      }}
+                    />
+                    <button
+                      onClick={() => saveEdit(task.id)}
+                      style={{
+                        ...btnPrimary(C.rose),
+                        padding: "4px 10px",
+                        fontSize: "12px",
+                      }}
+                    >
+                      ✓
+                    </button>
+                    <button
+                      onClick={() => {
+                        setEditId(null);
+                        setEditText("");
+                      }}
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        color: C.inkSoft,
+                        cursor: "pointer",
+                        fontSize: "16px",
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <span
+                    style={{
+                      flex: 1,
+                      fontSize: "13px",
+                      color: task.done ? C.inkFaint : C.inkMid,
+                      textDecoration: task.done ? "line-through" : "none",
+                      lineHeight: "1.5",
+                      fontFamily: "'Lora',serif",
+                      cursor: "pointer",
+                    }}
+                    onDoubleClick={() => {
+                      setEditId(task.id);
+                      setEditText(task.text);
+                    }}
+                  >
+                    {task.text}
+                  </span>
+                )}
+
+                {/* Actions */}
+                {editId !== task.id && (
+                  <div style={{ display: "flex", gap: "2px", flexShrink: 0 }}>
+                    <button
+                      onClick={() => {
+                        setEditId(task.id);
+                        setEditText(task.text);
+                      }}
+                      style={{
+                        width: "24px",
+                        height: "24px",
+                        borderRadius: "50%",
+                        border: "none",
+                        background: "transparent",
+                        color: C.inkFaint,
+                        cursor: "pointer",
+                        fontSize: "12px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        transition: "color 0.2s",
+                      }}
+                      onMouseEnter={(e) =>
+                        (e.target.style.color = C.gold)
+                      }
+                      onMouseLeave={(e) =>
+                        (e.target.style.color = C.inkFaint)
+                      }
+                    >
+                      ✎
+                    </button>
+                    <button
+                      onClick={() => delTask(task.id)}
+                      style={{
+                        width: "24px",
+                        height: "24px",
+                        borderRadius: "50%",
+                        border: "none",
+                        background: "transparent",
+                        color: C.inkFaint,
+                        cursor: "pointer",
+                        fontSize: "16px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        transition: "color 0.2s",
+                      }}
+                      onMouseEnter={(e) =>
+                        (e.target.style.color = C.rose)
+                      }
+                      onMouseLeave={(e) =>
+                        (e.target.style.color = C.inkFaint)
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Add task */}
+          <div
+            style={{
+              display: "flex",
+              gap: "8px",
+              alignItems: "center",
+            }}
+          >
+            <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
+              {["high", "medium", "low"].map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setNewPrio(p)}
+                  title={PRIO_LABELS[p]}
+                  style={{
+                    width: "11px",
+                    height: "11px",
+                    borderRadius: "50%",
+                    border: "none",
+                    cursor: "pointer",
+                    background: PRIO_COLORS[p],
+                    opacity: newPrio === p ? 1 : 0.3,
+                    outline:
+                      newPrio === p
+                        ? `2.5px solid ${PRIO_COLORS[p]}`
+                        : "none",
+                    outlineOffset: "2px",
+                    transition: "opacity 0.2s",
+                  }}
+                />
+              ))}
+            </div>
+            <input
+              value={newText}
+              onChange={(e) => setNewText(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && addTask()}
+              placeholder="Ajouter une tâche…"
+              style={{ ...inputStyle, flex: 1, padding: "9px 13px" }}
+              onFocus={(e) =>
+                (e.target.style.borderColor = C.rose)
+              }
+              onBlur={(e) => (e.target.style.borderColor = C.border)}
+            />
+            <button
+              onClick={addTask}
+              style={{
+                ...btnPrimary(C.rose),
+                padding: "9px 16px",
+                flexShrink: 0,
+              }}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            ...card,
+            textAlign: "center",
+            padding: "40px",
+            border: `1.5px dashed ${C.border}`,
+          }}
+        >
+          <div style={{ fontSize: "32px", marginBottom: "10px" }}>
+            🌸
+          </div>
+          <div
+            style={{
+              fontFamily: "'Lora',serif",
+              fontStyle: "italic",
+              color: C.inkSoft,
+              fontSize: "14px",
+            }}
+          >
+            Créez votre première liste
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Main App ──────────────────────────────────────────────────────────────────
+export default function App() {
+  const [habits, setHabits] = useState([]);
+  const [todos, setTodos] = useState([]);
+  const [view, setView] = useState("tracker");
+  const [modal, setModal] = useState(null); // null | {habit or {}} for new
+  const [filterFreq, setFilterFreq] = useState("all");
+  const [chartMode, setChartMode] = useState("cumul");
+
+  // Load
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await window.storage.get(STORAGE_KEY);
+        if (r) setHabits(JSON.parse(r.value));
+      } catch {
+        try {
+          const s = localStorage.getItem(STORAGE_KEY);
+          if (s) setHabits(JSON.parse(s));
+        } catch {}
+      }
+      try {
+        const r = await window.storage.get(TODO_KEY);
+        if (r) setTodos(JSON.parse(r.value));
+      } catch {
+        try {
+          const s = localStorage.getItem(TODO_KEY);
+          if (s) setTodos(JSON.parse(s));
+        } catch {}
+      }
+    })();
+  }, []);
+
+  async function saveHabits(u) {
+    setHabits(u);
+    try {
+      await window.storage.set(STORAGE_KEY, JSON.stringify(u));
+    } catch {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
+      } catch {}
+    }
+  }
+
+  async function saveTodos(u) {
+    setTodos(u);
+    try {
+      await window.storage.set(TODO_KEY, JSON.stringify(u));
+    } catch {
+      try {
+        localStorage.setItem(TODO_KEY, JSON.stringify(u));
+      } catch {}
+    }
+  }
+
+  function toggle(id) {
+    const h = habits.find((x) => x.id === id);
+    const key = getPK(h.freq);
+    saveHabits(
+      habits.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              completions: {
+                ...x.completions,
+                [key]: !x.completions[key],
+              },
+            }
+          : x
+      )
+    );
+  }
+
+  function saveHabit(updated) {
+    if (updated.id) saveHabits(habits.map((h) => (h.id === updated.id ? updated : h)));
+    else
+      saveHabits([
+        ...habits,
+        { ...updated, id: Date.now(), completions: {} },
+      ]);
+    setModal(null);
+  }
+
+  const filtered =
+    filterFreq === "all"
+      ? habits
+      : habits.filter((h) => h.freq === filterFreq);
+  const totalDone = habits.filter((h) => h.completions[getPK(h.freq)])
+    .length;
+  const bestStreak = Math.max(
+    0,
+    ...habits.map((h) => getStreak(h.completions, h.freq))
+  );
+  const avgRate =
+    habits.length &&
+    Math.round(
+      habits.reduce(
+        (a, h) =>
+          a +
+          getRate(
+            h.completions,
+            h.freq,
+            h.freq === "daily"
+              ? 30
+              : h.freq === "weekly"
+              ? 8
+              : 3
+          ),
+        0
+      ) / habits.length
+    );
+
+  const cumulData = buildCumulData(habits);
+  const dailyData = buildDailyData(habits);
+
+  return (
+    <>
+      <FontLoader />
+      <div
+        className="grain"
+        style={{
+          minHeight: "100vh",
+          background: C.bg,
+          fontFamily: "'Lora',Georgia,serif",
+          color: C.ink,
+        }}
+      >
+        {modal && (
+          <HabitModal
+            habit={modal.id ? modal : {}}
+            onSave={saveHabit}
+            onClose={() => setModal(null)}
+          />
+        )}
+
+        {/* ── Header ───────────────────────��─────────────── */}
+        <div
+          style={{
+            background: C.bgCard,
+            borderBottom: `1px solid ${C.border}`,
+            position: "sticky",
+            top: 0,
+            zIndex: 100,
+            backdropFilter: "blur(8px)",
+          }}
+        >
+          <div style={{ maxWidth: "720px", margin: "0 auto", padding: "18px 24px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "12px",
+              }}
+            >
+              <div>
+                <h1
+                  style={{
+                    margin: 0,
+                    fontFamily: "'Playfair Display',serif",
+                    fontWeight: "400",
+                    fontSize: "26px",
+                    fontStyle: "italic",
+                    color: C.ink,
+                    letterSpacing: "-0.3px",
+                  }}
+                >
+                  bloom <span style={{ color: C.rose }}>✦</span>
+                </h1>
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: C.inkSoft,
+                    marginTop: "2px",
+                    fontStyle: "italic",
+                  }}
+                >
+                  {new Date().toLocaleDateString("fr-FR", {
+                    weekday: "long",
+                    day: "numeric",
+                    month: "long",
+                  })}
+                </div>
+              </div>
+
+              {/* Nav pills */}
+              <div
+                style={{
+                  display: "flex",
+                  gap: "4px",
+                  padding: "4px",
+                  background: C.bgDeep,
+                  borderRadius: "16px",
+                  border: `1px solid ${C.border}`,
+                }}
+              >
+                {[
+                  ["tracker", "Suivi"],
+                  ["stats", "Progrès"],
+                ].map(([v, l]) => (
+                  <button
+                    key={v}
+                    onClick={() => setView(v)}
+                    style={{
+                      padding: "7px 18px",
+                      borderRadius: "12px",
+                      border: "none",
+                      cursor: "pointer",
+                      background: view === v ? C.bgCard : "transparent",
+                      color: view === v ? C.ink : C.inkSoft,
+                      fontSize: "12px",
+                      fontFamily: "'Lora',serif",
+                      fontStyle: "italic",
+                      boxShadow:
+                        view === v ? `0 2px 8px ${C.border}` : "none",
+                      transition: "all 0.2s",
+                    }}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Today's progress */}
+            <div
+              style={{
+                marginTop: "14px",
+                display: "flex",
+                alignItems: "center",
+                gap: "12px",
+              }}
+            >
+              <div
+                style={{
+                  flex: 1,
+                  height: "3px",
+                  background: C.bgDeep,
+                  borderRadius: "2px",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    height: "100%",
+                    width:
+                      habits.length && totalDone
+                        ? `${(totalDone / habits.length) * 100}%`
+                        : "0%",
+                    background: `linear-gradient(90deg,${C.sage},${C.gold},${C.rose})`,
+                    borderRadius: "2px",
+                    transition: "width 0.6s ease",
+                  }}
+                />
+              </div>
+              <span
+                style={{
+                  fontSize: "11px",
+                  color: C.inkSoft,
+                  fontStyle: "italic",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {totalDone}/{habits.length} · {bestStreak}🔥
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Main content ───────────────────────��───────── */}
+        <div
+          style={{
+            maxWidth: "720px",
+            margin: "0 auto",
+            padding: "28px 24px 60px",
+          }}
+        >
+          {/* ═══ TRACKER ═══════════════════════════════════ */}
+          {view === "tracker" && (
+            <div className="fade-up">
+              {/* Filter + add button row */}
+              <div
+                style={{
+                  display: "flex",
+                  gap: "6px",
+                  marginBottom: "22px",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
+                  {[
+                    ["all", "Toutes"],
+                    ["daily", "Quotidien"],
+                    ["weekly", "Hebdo"],
+                    ["monthly", "Mensuel"],
+                  ].map(([v, l]) => (
+                    <button
+                      key={v}
+                      onClick={() => setFilterFreq(v)}
+                      style={{
+                        padding: "5px 13px",
+                        borderRadius: "20px",
+                        cursor: "pointer",
+                        background: filterFreq === v ? C.bgCard : "transparent",
+                        color: filterFreq === v ? C.ink : C.inkSoft,
+                        border: `1px solid ${
+                          filterFreq === v ? C.border : C.borderSoft
+                        }`,
+                        fontSize: "11px",
+                        fontFamily: "'Lora',serif",
+                        fontStyle: "italic",
+                        boxShadow:
+                          filterFreq === v
+                            ? `0 2px 6px ${C.border}44`
+                            : "none",
+                        transition: "all 0.2s",
+                      }}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => setModal({})}
+                  style={{
+                    ...btnPrimary(C.rose),
+                    padding: "7px 16px",
+                    fontSize: "12px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                  }}
+                >
+                  <span>+</span> Habitude
+                </button>
+              </div>
+
+              {/* Habit groups */}
+              {["daily", "weekly", "monthly"].map((freq) => {
+                const group = filtered.filter((h) => h.freq === freq);
+                if (!group.length) return null;
+                return (
+                  <div key={freq} style={{ marginBottom: "28px" }}>
+                    {/* Group header */}
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "12px",
+                        marginBottom: "14px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          flex: 1,
+                          height: "1px",
+                          background: `linear-gradient(90deg,transparent,${FREQ_COLORS[freq]}44)`,
+                        }}
+                      />
+                      <span
+                        style={{
+                          fontFamily: "'Playfair Display',serif",
+                          fontStyle: "italic",
+                          fontSize: "13px",
+                          color: FREQ_COLORS[freq],
+                          letterSpacing: "0.3px",
+                        }}
+                      >
+                        {FREQ_LABELS[freq]}
+                      </span>
+                      <div
+                        style={{
+                          flex: 1,
+                          height: "1px",
+                          background: `linear-gradient(90deg,${FREQ_COLORS[freq]}44,transparent)`,
+                        }}
+                      />
+                    </div>
+
+                    {group.map((habit, idx) => {
+                      const done = habit.completions[getPK(freq)];
+                      const streak = getStreak(
+                        habit.completions,
+                        freq
+                      );
+                      const rate = getRate(
+                        habit.completions,
+                        freq,
+                        freq === "daily"
+                          ? 30
+                          : freq === "weekly"
+                          ? 8
+                          : 3
+                      );
+                      return (
+                        <div
+                          key={habit.id}
+                          style={{
+                            background: done
+                              ? FREQ_BG[freq]
+                              : C.bgCard,
+                            border: `1.5px solid ${
+                              done ? FREQ_BORDER[freq] : C.border
+                            }`,
+                            borderRadius: "18px",
+                            padding: "16px 18px",
+                            marginBottom: "10px",
+                            boxShadow: done
+                              ? `0 4px 20px ${FREQ_COLORS[freq]}22`
+                              : `0 2px 10px ${C.border}44`,
+                            transition: "all 0.3s ease",
+                            animation: `fadeUp 0.35s ease ${
+                              idx * 0.06
+                            }s both`,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "12px",
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: "42px",
+                                  height: "42px",
+                                  borderRadius: "14px",
+                                  background: done
+                                    ? FREQ_COLORS[freq] +
+                                      "22"
+                                    : C.bgDeep,
+                                  border: `1.5px solid ${
+                                    done
+                                      ? FREQ_COLORS[freq]
+                                      : C.border
+                                  }`,
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  fontSize: "20px",
+                                  transition: "all 0.3s",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {habit.emoji}
+                              </div>
+                              <div>
+                                <div
+                                  style={{
+                                    fontSize: "15px",
+                                    fontFamily: "'Lora',serif",
+                                    color: done
+                                      ? FREQ_COLORS[freq]
+                                      : C.ink,
+                                    textDecoration: done
+                                      ? "line-through"
+                                      : "none",
+                                    transition: "all 0.3s",
+                                    fontStyle: done
+                                      ? "italic"
+                                      : "normal",
+                                  }}
+                                >
+                                  {habit.name}
+                                </div>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    gap: "8px",
+                                    marginTop: "3px",
+                                    alignItems: "center",
+                                  }}
+                                >
+                                  {streak > 0 && (
+                                    <span
+                                      style={{
+                                        fontSize: "10px",
+                                        color: C.inkSoft,
+                                        fontStyle: "italic",
+                                      }}
+                                    >
+                                      🔥 {streak} j
+                                    </span>
+                                  )}
+                                  <span
+                                    style={{
+                                      fontSize: "10px",
+                                      color: FREQ_COLORS[freq],
+                                      fontStyle: "italic",
+                                    }}
+                                  >
+                                    {rate}%
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Action buttons */}
+                            <div
+                              style={{
+                                display: "flex",
+                                gap: "6px",
+                                alignItems: "center",
+                              }}
+                            >
+                              <button
+                                onClick={() => setModal(habit)}
+                                title="Modifier"
+                                style={{
+                                  width: "30px",
+                                  height: "30px",
+                                  borderRadius: "50%",
+                                  border: `1px solid ${C.border}`,
+                                  background: C.bgDeep,
+                                  cursor: "pointer",
+                                  color: C.inkSoft,
+                                  fontSize: "12px",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  transition: "all 0.2s",
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.borderColor =
+                                    C.gold;
+                                  e.currentTarget.style.color = C.gold;
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.borderColor =
+                                    C.border;
+                                  e.currentTarget.style.color =
+                                    C.inkSoft;
+                                }}
+                              >
+                                ✎
+                              </button>
+                              <button
+                                onClick={() => toggle(habit.id)}
+                                style={{
+                                  width: "36px",
+                                  height: "36px",
+                                  borderRadius: "50%",
+                                  border: `2px solid ${
+                                    done
+                                      ? FREQ_COLORS[freq]
+                                      : C.border
+                                  }`,
+                                  background: done
+                                    ? FREQ_COLORS[freq]
+                                    : "transparent",
+                                  cursor: "pointer",
+                                  color: done ? "#fff" : C.inkFaint,
+                                  fontSize: "15px",
+                                  transition: "all 0.25s",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  boxShadow: done
+                                    ? `0 3px 12px ${FREQ_COLORS[freq]}55`
+                                    : "none",
+                                }}
+                              >
+                                ✓
+                              </button>
+                              <button
+                                onClick={() =>
+                                  saveHabits(
+                                    habits.filter(
+                                      (h) =>
+                                        h.id !== habit.id
+                                    )
+                                  )
+                                }
+                                style={{
+                                  width: "26px",
+                                  height: "26px",
+                                  borderRadius: "50%",
+                                  border: "none",
+                                  background: "transparent",
+                                  cursor: "pointer",
+                                  color: C.inkFaint,
+                                  fontSize: "16px",
+                                  transition: "color 0.2s",
+                                }}
+                                onMouseEnter={(e) =>
+                                  (e.target.style.color = C.rose)
+                                }
+                                onMouseLeave={(e) =>
+                                  (e.target.style.color = C.inkFaint)
+                                }
+                              >
+                                ×
+                              </button>
+                            </div>
+                          </div>
+                          <MiniGrid habit={habit} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+
+              {filtered.length === 0 && (
+                <div style={{ textAlign: "center", padding: "52px 0" }}>
+                  <div style={{ fontSize: "36px", marginBottom: "12px" }}>
+                    🌸
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "'Playfair Display',serif",
+                      fontStyle: "italic",
+                      fontSize: "16px",
+                      color: C.inkSoft,
+                    }}
+                  >
+                    Aucune habitude pour le moment
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "13px",
+                      color: C.inkFaint,
+                      marginTop: "6px",
+                      fontStyle: "italic",
+                    }}
+                  >
+                    Commencez par en créer une ↑
+                  </div>
+                </div>
+              )}
+
+              {/* To-do */}
+              <TodoSection lists={todos} onSave={saveTodos} />
+            </div>
+          )}
+
+          {/* ═══ STATS ═════════════════════════════════════ */}
+          {view === "stats" && (
+            <div className="fade-up">
+              {/* KPI cards */}
+              <div
+                style={{
+                  display: "flex",
+                  gap: "10px",
+                  flexWrap: "wrap",
+                  marginBottom: "22px",
+                }}
+              >
+                <StatCard
+                  label="Habitudes"
+                  value={habits.length}
+                  sub={`${totalDone} actives`}
+                  color={C.ink}
+                  icon="🌿"
+                />
+                <StatCard
+                  label="Meilleur streak"
+                  value={`${bestStreak}🔥`}
+                  color={C.gold}
+                  icon="🔥"
+                />
+                <StatCard
+                  label="Taux moyen"
+                  value={`${avgRate}%`}
+                  sub="30 derniers jours"
+                  color={C.sage}
+                  icon="📈"
+                />
+              </div>
+
+              {/* Chart */}
+              <div
+                style={{
+                  ...card,
+                  marginBottom: "16px",
+                  boxShadow: `0 4px 20px ${C.border}44`,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: "18px",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                  }}
+                >
+                  <h3
+                    style={{
+                      margin: 0,
+                      fontFamily: "'Playfair Display',serif",
+                      fontWeight: "400",
+                      fontStyle: "italic",
+                      fontSize: "16px",
+                      color: C.ink,
+                    }}
+                  >
+                    Évolution · 30 jours
+                  </h3>
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: "4px",
+                      background: C.bgDeep,
+                      padding: "3px",
+                      borderRadius: "12px",
+                      border: `1px solid ${C.border}`,
+                    }}
+                  >
+                    {[
+                      ["cumul", "Cumulatif"],
+                      ["daily", "Par jour"],
+                    ].map(([m, l]) => (
+                      <button
+                        key={m}
+                        onClick={() => setChartMode(m)}
+                        style={{
+                          padding: "5px 12px",
+                          borderRadius: "9px",
+                          border: "none",
+                          cursor: "pointer",
+                          background:
+                            chartMode === m ? C.bgCard : "transparent",
+                          color:
+                            chartMode === m ? C.ink : C.inkSoft,
+                          fontSize: "11px",
+                          fontFamily: "'Lora',serif",
+                          fontStyle: "italic",
+                          boxShadow:
+                            chartMode === m
+                              ? `0 1px 4px ${C.border}`
+                              : "none",
+                          transition: "all 0.2s",
+                        }}
+                      >
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {habits.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "40px 0",
+                      color: C.inkFaint,
+                      fontStyle: "italic",
+                      fontSize: "13px",
+                    }}
+                  >
+                    Ajoutez des habitudes pour voir l'évolution
+                  </div>
+                ) : (
+                  <>
+                    <ResponsiveContainer width="100%" height={220}>
+                      <LineChart
+                        data={
+                          chartMode === "cumul" ? cumulData : dailyData
+                        }
+                        margin={{
+                          top: 4,
+                          right: 8,
+                          bottom: 0,
+                          left: -24,
+                        }}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="4 4"
+                          stroke={C.borderSoft}
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="label"
+                          tick={{
+                            fill: C.inkFaint,
+                            fontSize: 9,
+                            fontFamily: "Lora,serif",
+                          }}
+                          axisLine={false}
+                          tickLine={false}
+                          interval={Math.floor(29 / 5)}
+                        />
+                        <YAxis
+                          tick={{
+                            fill: C.inkFaint,
+                            fontSize: 9,
+                            fontFamily: "Lora,serif",
+                          }}
+                          axisLine={false}
+                          tickLine={false}
+                          allowDecimals={false}
+                        />
+                        <Tooltip content={<ChartTip />} />
+                        {habits.map((h, i) => (
+                          <Line
+                            key={h.id}
+                            type="monotone"
+                            dataKey={h.id}
+                            name={`${h.emoji} ${h.name}`}
+                            stroke={
+                              CHART_PALETTE[i % CHART_PALETTE.length]
+                            }
+                            strokeWidth={2.5}
+                            dot={false}
+                            activeDot={{ r: 4, strokeWidth: 0 }}
+                          />
+                        ))}
+                      </LineChart>
+                    </ResponsiveContainer>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "12px",
+                        marginTop: "14px",
+                      }}
+                    >
+                      {habits.map((h, i) => (
+                        <div
+                          key={h.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "6px",
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: "16px",
+                              height: "2.5px",
+                              background:
+                                CHART_PALETTE[
+                                  i % CHART_PALETTE.length
+                                ],
+                              borderRadius: "2px",
+                            }}
+                          />
+                          <span
+                            style={{
+                              fontSize: "11px",
+                              color: C.inkSoft,
+                              fontStyle: "italic",
+                              fontFamily: "'Lora',serif",
+                            }}
+                          >
+                            {h.emoji} {h.name}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Completion rates */}
+              <div
+                style={{
+                  ...card,
+                  marginBottom: "16px",
+                  boxShadow: `0 4px 20px ${C.border}44`,
+                }}
+              >
+                <h3
+                  style={{
+                    margin: "0 0 16px",
+                    fontFamily: "'Playfair Display',serif",
+                    fontWeight: "400",
+                    fontStyle: "italic",
+                    fontSize: "16px",
+                    color: C.ink,
+                  }}
+                >
+                  Taux de complétion
+                </h3>
+                {habits.length === 0 && (
+                  <div
+                    style={{
+                      color: C.inkFaint,
+                      fontSize: "13px",
+                      fontStyle: "italic",
+                    }}
+                  >
+                    Aucune habitude.
+                  </div>
+                )}
+                {habits.map((h) => {
+                  const n =
+                    h.freq === "daily"
+                      ? 30
+                      : h.freq === "weekly"
+                      ? 8
+                      : 3;
+                  return (
+                    <ProgBar
+                      key={h.id}
+                      label={`${h.emoji} ${h.name}`}
+                      value={getRate(
+                        h.completions,
+                        h.freq,
+                        n
+                      )}
+                      color={FREQ_COLORS[h.freq]}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Table */}
+              <div
+                style={{
+                  ...card,
+                  marginBottom: "16px",
+                  overflowX: "auto",
+                  boxShadow: `0 4px 20px ${C.border}44`,
+                }}
+              >
+                <h3
+                  style={{
+                    margin: "0 0 16px",
+                    fontFamily: "'Playfair Display',serif",
+                    fontWeight: "400",
+                    fontStyle: "italic",
+                    fontSize: "16px",
+                    color: C.ink,
+                  }}
+                >
+                  Récapitulatif
+                </h3>
+                <table
+                  style={{
+                    width: "100%",
+                    borderCollapse: "collapse",
+                    minWidth: "480px",
+                  }}
+                >
+                  <thead>
+                    <tr>
+                      {[
+                        "Habitude",
+                        "Fréquence",
+                        "Streak",
+                        "7 j",
+                        "30 j",
+                        "Ce mois",
+                      ].map((col) => (
+                        <th
+                          key={col}
+                          style={{
+                            textAlign: "left",
+                            padding: "6px 10px",
+                            color: C.inkFaint,
+                            fontWeight: "400",
+                            fontSize: "9px",
+                            letterSpacing: "2px",
+                            textTransform: "uppercase",
+                            borderBottom: `1px solid ${C.border}`,
+                            fontFamily: "'Lora',serif",
+                          }}
+                        >
+                          {col}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {habits.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          style={{
+                            padding: "20px",
+                            color: C.inkFaint,
+                            textAlign: "center",
+                            fontStyle: "italic",
+                            fontSize: "13px",
+                          }}
+                        >
+                          Aucune donnée
+                        </td>
+                      </tr>
+                    )}
+                    {habits.map((h, i) => {
+                      const streak = getStreak(
+                        h.completions,
+                        h.freq
+                      );
+                      const r7 = getRate(
+                        h.completions,
+                        h.freq,
+                        h.freq === "daily"
+                          ? 7
+                          : h.freq === "weekly"
+                          ? 4
+                          : 1
+                      );
+                      const r30 = getRate(
+                        h.completions,
+                        h.freq,
+                        h.freq === "daily"
+                          ? 30
+                          : h.freq === "weekly"
+                          ? 8
+                          : 3
+                      );
+                      const rM = getRate(
+                        h.completions,
+                        h.freq,
+                        h.freq === "daily"
+                          ? new Date().getDate()
+                          : h.freq === "weekly"
+                          ? Math.ceil(
+                              new Date().getDate() / 7
+                            )
+                          : 1
+                      );
+                      const col = (v) =>
+                        v >= 80
+                          ? C.sage
+                          : v >= 50
+                          ? C.gold
+                          : C.rose;
+                      return (
+                        <tr
+                          key={h.id}
+                          style={{
+                            background:
+                              i % 2
+                                ? C.bgDeep + "66"
+                                : "transparent",
+                          }}
+                        >
+                          <td
+                            style={{
+                              padding: "9px 10px",
+                              color: C.inkMid,
+                              fontFamily: "'Lora',serif",
+                            }}
+                          >
+                            {h.emoji} {h.name}
+                          </td>
+                          <td style={{ padding: "9px 10px" }}>
+                            <Badge freq={h.freq} small />
+                          </td>
+                          <td
+                            style={{
+                              padding: "9px 10px",
+                              color: C.gold,
+                              fontStyle: "italic",
+                              fontSize: "12px",
+                            }}
+                          >
+                            {streak > 0
+                              ? `${streak} 🔥`
+                              : "—"}
+                          </td>
+                          <td style={{ padding: "9px 10px" }}>
+                            <span
+                              style={{
+                                color: col(r7),
+                                fontSize: "12px",
+                                fontStyle: "italic",
+                              }}
+                            >
+                              {r7}%
+                            </span>
+                          </td>
+                          <td style={{ padding: "9px 10px" }}>
+                            <span
+                              style={{
+                                color: col(r30),
+                                fontSize: "12px",
+                                fontStyle: "italic",
+                              }}
+                            >
+                              {r30}%
+                            </span>
+                          </td>
+                          <td style={{ padding: "9px 10px" }}>
+                            <span
+                              style={{
+                                color: col(rM),
+                                fontSize: "12px",
+                                fontStyle: "italic",
+                              }}
+                            >
+                              {rM}%
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Heatmap */}
+              <div
+                style={{
+                  ...card,
+                  boxShadow: `0 4px 20px ${C.border}44`,
+                }}
+              >
+                <h3
+                  style={{
+                    margin: "0 0 16px",
+                    fontFamily: "'Playfair Display',serif",
+                    fontWeight: "400",
+                    fontStyle: "italic",
+                    fontSize: "16px",
+                    color: C.ink,
+                  }}
+                >
+                  Heatmap · 28 jours
+                </h3>
+                {habits.length === 0 && (
+                  <div
+                    style={{
+                      color: C.inkFaint,
+                      fontSize: "13px",
+                      fontStyle: "italic",
+                    }}
+                  >
+                    Aucune donnée.
+                  </div>
+                )}
+                {habits.map((h) => (
+                  <HeatRow key={h.id} habit={h} />
+                ))}
+                <div
+                  style={{
+                    display: "flex",
+                    gap: "14px",
+                    marginTop: "14px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  {Object.entries(FREQ_COLORS).map(([f, c]) => (
+                    <div
+                      key={f}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "5px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: "10px",
+                          height: "10px",
+                          borderRadius: "3px",
+                          background: c,
+                        }}
+                      />
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          color: C.inkFaint,
+                          fontStyle: "italic",
+                          fontFamily: "'Lora',serif",
+                        }}
+                      >
+                        {FREQ_LABELS[f]}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Subtle footer */}
+        <div
+          style={{
+            textAlign: "center",
+            padding: "20px",
+            borderTop: `1px solid ${C.border}`,
+            background: C.bgCard,
+          }}
+        >
+          <span
+            style={{
+              fontFamily: "'Playfair Display',serif",
+              fontStyle: "italic",
+              fontSize: "12px",
+              color: C.inkFaint,
+            }}
+          >
+            bloom ✦ cultivate your best self
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
